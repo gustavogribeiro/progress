@@ -1,0 +1,81 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="theme-color" content="#101B2D">
+<link rel="manifest" href="manifest.json"><link rel="apple-touch-icon" href="icon.png"><title>Progress</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101B2D;color:#F4F7FB;font:16px system-ui;padding:calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px)}
+main{max-width:460px;margin:auto;display:grid;gap:12px}h1{margin:0;font-size:22px;color:#FFC93C}
+.big{font-size:56px;font-weight:900}.dim{color:#93A4C1}
+button,label.btn,input[type=number],input[type=text]{font:800 16px system-ui;border:0;border-radius:30px;padding:14px;width:100%;text-align:center}
+button,label.btn{background:#FFC93C;color:#101B2D}.alt{background:#1C2A42!important;color:#F4F7FB!important}button:disabled{opacity:.5}
+input[type=text]{background:#1C2A42;color:#F4F7FB}
+.frame{position:relative;aspect-ratio:3/4;max-height:62vh;margin:auto;width:auto;height:62vh;max-width:100%;border-radius:16px;overflow:hidden;background:#000}
+.frame>*{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.card{background:#1C2A42;border-radius:14px;overflow:hidden}
+.card img{width:100%;aspect-ratio:3/4;object-fit:cover;display:block}.card p{margin:8px}.card button{border-radius:0;padding:8px}
+</style></head><body><main id="app"></main><script>
+const app=document.getElementById('app');let entries=[],stream,db,facing='environment';
+const week=(d=new Date())=>{d.setDate(d.getDate()-(d.getDay()+6)%7);return [d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-')};
+const label=w=>w.split('-').reverse().slice(0,2).join('/'),kg=n=>n.toFixed(1).replace('.',',');
+const req=r=>new Promise((ok,no)=>{r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const store=m=>db.transaction('e',m).objectStore('e');
+const load=async()=>entries=(await req(store('readonly').getAll())).sort((a,b)=>a.week.localeCompare(b.week));
+const $=id=>document.getElementById(id);
+function show(html){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}app.innerHTML=html;scrollTo(0,0)}
+async function share(file){
+ if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(e){}return}
+ const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;a.click()}
+function home(){
+ const a=entries[0],z=entries[entries.length-1],d=z?z.weight-a.weight:0;
+ show(`<h1>Progress</h1>${z?`<div><div class="big">${kg(z.weight)} kg</div><span class="dim">${d>0?'+':''}${kg(d)} kg desde ${label(a.week)}</span></div>`:'<p class="dim">Tire sua primeira foto. Ela será o guia da próxima semana.</p>'}
+ <button id="cam">${z&&z.week===week()?'Refazer':'Tirar'} foto da semana</button>
+ <button class="alt" id="vid" ${entries.length<2?'disabled':''}>Criar vídeo</button>
+ <div class="grid">${[...entries].reverse().map(e=>`<div class="card"><img src="${e.photo}" alt="Semana de ${label(e.week)}"><p>${label(e.week)} · ${kg(e.weight)} kg</p><button class="alt" data-del="${e.week}">Apagar</button></div>`).join('')}</div>
+ <button class="alt" id="bk">Fazer backup</button><label class="btn alt">Restaurar backup<input id="rs" type="file" accept=".json" hidden></label>`);
+ $('cam').onclick=camera;$('vid').onclick=video;
+ $('bk').onclick=()=>share(new File([JSON.stringify(entries)],`progress-backup-${week()}.json`,{type:'application/json'}));
+ $('rs').onchange=async ev=>{try{const list=JSON.parse(await ev.target.files[0].text());
+  if(!list.every(e=>/^\d{4}-\d\d-\d\d$/.test(e.week)&&/^data:image\/jpeg;base64,[\w+\/=]+$/.test(e.photo)&&typeof e.weight==='number'))throw 0;
+  for(const e of list)await req(store('readwrite').put(e));await load();home()}catch(e){alert('Backup inválido.')}};
+ app.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(confirm('Apagar esta semana?')){await req(store('readwrite').delete(b.dataset.del));await load();home()}})}
+async function camera(){
+ const prev=[...entries].reverse().find(e=>e.week<week());let op=.35;
+ show(`<div class="frame"><video id="v" autoplay muted playsinline></video>${prev?`<img id="g" src="${prev.photo}" style="opacity:${op}" alt="">`:''}</div>
+ ${prev?'<label class="dim">Transparência do guia<input id="o" type="range" min="0" max="0.7" step="0.05" value="0.35" style="width:100%"></label>':''}
+ <button id="shot" disabled>Tirar foto</button><button class="alt" id="flip">Trocar câmera</button><button class="alt" id="back">Voltar</button>`);
+ $('back').onclick=home;$('flip').onclick=()=>{facing=facing==='user'?'environment':'user';camera()};
+ if(prev)$('o').oninput=e=>$('g').style.opacity=e.target.value;
+ const v=$('v');
+ try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1920},height:{ideal:1440}}});
+  if(!v.isConnected){s.getTracks().forEach(t=>t.stop());return}stream=s;v.srcObject=s}
+ catch(e){alert('Não foi possível abrir a câmera. Libere o acesso nos Ajustes.');return}
+ if(facing==='user')v.style.transform='scaleX(-1)';
+ v.onloadeddata=()=>$('shot').disabled=false;
+ $('shot').onclick=()=>{const c=document.createElement('canvas');c.width=720;c.height=960;const x=c.getContext('2d');
+  if(facing==='user'){x.translate(720,0);x.scale(-1,1)}
+  const k=Math.max(720/v.videoWidth,960/v.videoHeight),w=v.videoWidth*k,h=v.videoHeight*k;
+  x.drawImage(v,(720-w)/2,(960-h)/2,w,h);weigh(c.toDataURL('image/jpeg',.82))}}
+function weigh(photo){
+ show(`<div class="frame"><img src="${photo}" alt="Foto de hoje"></div><input id="w" type="text" inputmode="decimal" placeholder="Peso de hoje (kg)">
+ <button id="ok">Salvar semana</button><button class="alt" id="again">Tirar outra</button>`);
+ $('again').onclick=camera;
+ $('ok').onclick=async()=>{const n=Number($('w').value.replace(',','.'));if(!(n>20&&n<350))return alert('Digite um peso válido.');
+  try{await req(store('readwrite').put({week:week(),weight:n,photo}));await load();home()}catch(e){alert('Não foi possível salvar.')}}}
+async function video(){
+ show(`<div class="frame"><canvas id="c" width="720" height="960"></canvas></div><p class="dim" id="st">Gravando... mantenha o app aberto.</p>
+ <button id="save" disabled>Salvar ou compartilhar</button><button class="alt" id="back">Voltar</button>`);
+ $('back').onclick=home;const c=$('c'),x=c.getContext('2d');
+ try{const frames=await Promise.all(entries.map(async e=>{const i=new Image();i.src=e.photo;await i.decode();return{i,t:`${label(e.week)}  |  ${kg(e.weight)} kg`}}));
+  const draw=f=>{x.drawImage(f.i,0,0,720,960);x.fillStyle='rgba(16,27,45,.8)';x.fillRect(0,860,720,100);x.fillStyle='#FFC93C';x.font='bold 44px system-ui';x.textAlign='center';x.fillText(f.t,360,925)};
+  draw(frames[0]);
+  const type=['video/mp4','video/webm'].find(t=>MediaRecorder.isTypeSupported(t)),r=new MediaRecorder(c.captureStream(30),{mimeType:type}),parts=[];
+  r.ondataavailable=e=>parts.push(e.data);
+  r.onstop=()=>{if(!c.isConnected)return;const file=new File(parts,'progress.'+type.split('/')[1],{type});$('st').textContent='Vídeo pronto!';$('save').disabled=false;$('save').onclick=()=>share(file)};
+  const start=Date.now();r.start();
+  const timer=setInterval(()=>{const n=Math.floor((Date.now()-start)/700);if(n>frames.length||!c.isConnected){clearInterval(timer);r.stop()}else draw(frames[Math.min(n,frames.length-1)])},33)}
+ catch(e){$('st').textContent='Não foi possível gerar o vídeo.'}}
+(async()=>{try{const o=indexedDB.open('progress',1);o.onupgradeneeded=()=>o.result.createObjectStore('e',{keyPath:'week'});db=await req(o);await load();home()}
+catch(e){app.textContent='Não foi possível abrir seus registros.'}
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js')})();
+</script></body></html>
